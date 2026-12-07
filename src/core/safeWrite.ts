@@ -2,7 +2,7 @@
  * data.json 的备份 + 落盘，不依赖 Obsidian UI：适配器由调用方注入，
  * 插件运行时接 Obsidian 的 DataAdapter，Node 单测里接内存实现。
  *
- * 真机约束（Obsidian 1.15.1 / Windows 实测）：adapter.rename() 在目标文件
+ * 真机约束（Obsidian 1.15.1 / Windows 实测）：adapter.rename 在目标文件
  * 已存在时直接拒绝（"Destination file already exists!"）。因此 data.json
  * 不走 tmp+rename——直接整文件写入；rename 只用于不存在的目标（bak.tmp → bak）。
  */
