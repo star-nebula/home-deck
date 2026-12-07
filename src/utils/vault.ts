@@ -87,13 +87,30 @@ function getMoment(): ObsidianMoment | undefined {
   return (window as unknown as { moment?: ObsidianMoment }).moment;
 }
 
+/** 用 moment 把 ISO 日期渲染成目标格式；无 moment（测试环境）时支持常用数字占位符。 */
+function formatIsoDate(isoDate: string, format: string): string {
+  const moment = getMoment();
+  if (moment) {
+    const parsed = moment(isoDate, "YYYY-MM-DD", true);
+    if (parsed.isValid()) return parsed.format(format);
+  }
+  const match = isoDate.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!match) return isoDate;
+  const [, year, month, day] = match;
+  const parts: Record<string, string> = {
+    YYYY: year,
+    YY: year.slice(2),
+    MM: month,
+    M: String(Number(month)),
+    DD: day,
+    D: String(Number(day))
+  };
+  return format.replace(/YYYY|YY|MM|M|DD|D/g, (token) => parts[token] ?? token);
+}
+
 /** 某天日记的“应有”文件名（不含扩展名），跟随核心 Daily Notes 插件的日期格式。 */
 export function dailyNoteBasename(app: App, isoDate: string): string {
-  const { format } = getDailyNoteSettings(app);
-  const moment = getMoment();
-  if (!moment) return isoDate;
-  const parsed = moment(isoDate, "YYYY-MM-DD", true);
-  return parsed.isValid() ? parsed.format(format) : isoDate;
+  return formatIsoDate(isoDate, getDailyNoteSettings(app).format);
 }
 
 export function findDailyNote(
@@ -114,16 +131,30 @@ export function findDailyNote(
   return null;
 }
 
-export async function getOrCreateDailyNote(app: App, isoDate: string): Promise<TFile> {
-  const existing = findDailyNote(app, isoDate);
-  if (existing) return existing;
-  const { folder, template } = getDailyNoteSettings(app);
-  await ensureFolder(app, folder);
-  const basename = dailyNoteBasename(app, isoDate);
+export interface DailyNoteOptions {
+  /** 日记文件夹；不传则跟随核心插件，传空串表示库根。 */
+  folder?: string;
+  /** 文件名日期格式（moment 格式串）；不传则跟随核心插件。 */
+  format?: string;
+}
+
+export async function getOrCreateDailyNote(app: App, isoDate: string, options: DailyNoteOptions = {}): Promise<TFile> {
+  const settings = getDailyNoteSettings(app);
+  // 不传覆盖项时保持旧行为：先按核心插件规则找已有笔记（含全库同名兜底）。
+  if (options.folder === undefined && options.format === undefined) {
+    const existing = findDailyNote(app, isoDate);
+    if (existing) return existing;
+  }
+  const folder = (options.folder ?? settings.folder).trim().replace(/\/+$/g, "");
+  const format = (options.format ?? "").trim() || settings.format;
+  const basename = formatIsoDate(isoDate, format);
   const path = normalizePath(folder ? `${folder}/${basename}.md` : `${basename}.md`);
+  const direct = app.vault.getAbstractFileByPath(path);
+  if (direct instanceof TFile) return direct;
+  await ensureFolder(app, folder);
   let content = "";
-  if (template) {
-    const templateFile = app.vault.getAbstractFileByPath(normalizePath(template.endsWith(".md") ? template : `${template}.md`));
+  if (settings.template) {
+    const templateFile = app.vault.getAbstractFileByPath(normalizePath(settings.template.endsWith(".md") ? settings.template : `${settings.template}.md`));
     if (templateFile instanceof TFile) {
       try {
         content = await app.vault.cachedRead(templateFile);

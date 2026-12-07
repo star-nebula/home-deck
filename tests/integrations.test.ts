@@ -12,6 +12,7 @@ import { buildMocIndex } from "../src/widgets/allnotes";
 import { habitStreak } from "../src/widgets/habit";
 import { advanceSession, bumpHistory, formatClock, pauseSession, pomodoroWidget, remainingMs, resetSession, startSession, type PomodoroConfig } from "../src/widgets/pomodoro";
 import { VaultIndex } from "../src/services/vaultIndex";
+import { dateFromBasename, diaryWidget, scanDiaryBasename } from "../src/widgets/diary";
 
 import { cmaIcon, normalizeHost, parseCoords, qweatherIcon, rankCmaCandidates, splitQuery, stripSuffix } from "../src/utils/weather";
 import { parseOpml, exportOpml } from "../src/utils/opml";
@@ -874,7 +875,40 @@ async function testMediaCachingAndProgress(): Promise<void> {
   check("syncMediaData returns valid MediaData", typeof syncResult.ready === "boolean" && Array.isArray(syncResult.items));
 }
 
+function testDiaryFilenameRecognition(): void {
+  const recognized: Array<[string, string]> = [
+    ["daily-2026-12-07", "2026-12-07"],
+    ["2026_12_07", "2026-12-07"],
+    ["20260107", "2026-01-07"],
+    ["日记-2026年12月7日", "2026-12-07"],
+    ["D-2026.12.07-周一", "2026-12-07"],
+    ["2026-12-07", "2026-12-07"]
+  ];
+  for (const [basename, expected] of recognized) {
+    const actual = dateFromBasename(basename);
+    check(`diary filename recognized: ${basename} → ${expected}`, actual === expected, actual);
+  }
+  for (const basename of ["2026-02-30", "2026-13-01", "notes"]) {
+    const scan = scanDiaryBasename(basename);
+    check(`diary filename rejected: ${basename}`, scan.date === null, scan);
+  }
+  const impossible = scanDiaryBasename("2026-02-30");
+  check("diary invalid-date counter reports skipped date", impossible.date === null && impossible.invalid > 0, impossible);
+  check(
+    "diary configured format matches with prefix",
+    dateFromBasename("daily-2026-12-07", "YYYY-MM-DD") === "2026-12-07" &&
+      dateFromBasename("日记-2026年12月7日", "YYYY年M月D日") === "2026-12-07"
+  );
+  check("diary takes the first date when several appear", dateFromBasename("2025-01-02-2026-03-04") === "2025-01-02");
+  check("diary folds weekday suffix into builtin match", dateFromBasename("D-2026.12.07-周一") === "2026-12-07");
+
+  const legacy = diaryWidget.normalizeConfig!({ folder: "", limit: 30, showStats: true, showPreview: true, year: "" });
+  check("diary legacy config without dateFormat loads unchanged", legacy.dateFormat === "" && legacy.limit === 30, legacy);
+  check("diary non-string dateFormat normalizes to empty", diaryWidget.normalizeConfig!({ dateFormat: 42 }).dateFormat === "");
+}
+
 testRegistry();
+testDiaryFilenameRecognition();
 await testSharedVaultStats();
 await testPerformanceGuards();
 testVaultStatsScaleBudget();
