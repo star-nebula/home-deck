@@ -526,9 +526,11 @@ function testVersionBumpLogic(): void {
   assert.equal(realOut.versions, realVersions, "repo versions.json must round-trip unchanged at same version");
 
   // 污染数据真实复现：直接 node 跑（无 env）且 package.json 版本取不到时不写文件——这由主流程的 exit 1 保证，
-  // 纯函数层断言四条失败路径都不会产生输出。
+  // 纯函数层断言四条失败路径都不会产生输出（package.json 空串也按具体原因拒绝）。
   const bad = resolveTargetVersion({ envVersion: undefined, packageVersion: "", versions: {} });
-  assert.equal(bad.failure, "no-version", "empty package version counts as missing");
+  assert.equal(bad.failure, "empty-version", "empty package version is refused with its specific reason");
+  const missing = resolveTargetVersion({ envVersion: undefined, packageVersion: undefined, versions: {} });
+  assert.equal(missing.failure, "no-version", "missing both sources is no-version");
   console.log("PASS version-bump: resolve/apply logic covers four failure paths and normal path");
 }
 
