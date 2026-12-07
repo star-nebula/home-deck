@@ -517,11 +517,14 @@ function testVersionBumpLogic(): void {
   assert.ok(out.versions.includes("\t\"0.0.6\""), "versions must keep tab indentation");
 
   // 真实文件一致性：对当前仓的 manifest.json / versions.json 跑 applyVersionBump，输出只差版本行。
+  // 版本取自 manifest 本身（不硬编码），版本号前进时本用例无需跟随改。
   const realManifest = readFileSync("manifest.json", "utf8");
   const realVersions = readFileSync("versions.json", "utf8");
   const realParsed = JSON.parse(realVersions) as Record<string, string>;
   assert.equal(Object.hasOwn(realParsed, "undefined"), false, 'repo versions.json must not contain "undefined" key');
-  const realOut = applyVersionBump("0.0.5", realManifest, realVersions);
+  const repoVersion = (JSON.parse(realManifest) as Record<string, string>).version as string;
+  assert.equal(typeof repoVersion, "string", "manifest.json must carry a version field");
+  const realOut = applyVersionBump(repoVersion, realManifest, realVersions);
   assert.equal(realOut.manifest, realManifest, "repo manifest.json must round-trip unchanged at same version");
   assert.equal(realOut.versions, realVersions, "repo versions.json must round-trip unchanged at same version");
 
