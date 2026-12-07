@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.0.3 — 2026-12-08
+
+### Fixed
+
+- Diary widget: literal prefixes in "新建日记文件名格式" were fed to moment as format tokens — `daily-YYYY-MM-DD` rendered as garbage containing `/`, making the daily-note path illegal; the failure was swallowed silently, so "写今日日记" built nothing with no message. Non-token characters are now escaped into moment `[...]` literals before formatting (`daily-` stays `daily-`), the generated file name is validated before any file is created, and "写今日日记" failures surface as a Notice with the reason. The settings panel shows a live "今日会生成" preview that shares the same escaping logic.
+
 ## 0.0.2 — 2026-12-07
 
 ### Added

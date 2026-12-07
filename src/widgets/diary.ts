@@ -1,6 +1,6 @@
-import { Setting, TFile } from "obsidian";
+import { Notice, Setting, TFile } from "obsidian";
 import { addNumberSetting, addPathSetting } from "../ui/settingHelpers";
-import { findDailyNote, getDailyNoteSettings, getOrCreateDailyNote, isInScope, isExcluded } from "../utils/vault";
+import { findDailyNote, formatIsoDate, getDailyNoteSettings, getOrCreateDailyNote, isInScope, isExcluded } from "../utils/vault";
 import { toIsoDate } from "../utils/date";
 import { WidgetDefinition, clampInt, normalizeWith } from "./types";
 
@@ -238,7 +238,11 @@ export const diaryWidget: WidgetDefinition<DiaryConfig> = {
     ctx.addHeaderAction("pencil-line", "写今日日记", () => {
       void getOrCreateDailyNote(ctx.app, today, { folder, format: dateFormat })
         .then((file) => ctx.openPath(file.path))
-        .catch(() => undefined);
+        .catch((error: unknown) => {
+          // 失败必须可见：报人话 + 按当前格式算出来的目标文件名，方便用户对出是哪条配置的问题。
+          const detail = error instanceof Error ? error.message : String(error);
+          new Notice(`写今日日记失败：${detail}（按当前格式会生成 "${dateFormat.trim() ? formatIsoDate(today, dateFormat) : settings.format}"）`);
+        });
     });
     ctx.onVaultChange((change) => {
       if (change.reason === "metadata") return;
@@ -367,12 +371,26 @@ export const diaryWidget: WidgetDefinition<DiaryConfig> = {
     addNumberSetting(container, { name: "最多显示条数", value: config.limit, min: 5, max: 500, onChange: (value) => ctx.update({ limit: value }) });
     new Setting(container)
       .setName("新建日记文件名格式")
-      .setDesc("moment 格式，例如 YYYY-MM-DD；留空跟随核心「每日笔记」插件。")
+      .setDesc("moment 格式，例如 YYYY-MM-DD；白名单外字符（daily-、D-、. 等）按字面量输出，也可用 [daily] 包字面量；留空跟随核心「每日笔记」插件。")
       .addText((text) => {
+        // 实时预览与「写今日日记」共用 vault.ts 的 formatIsoDate（同一套转义逻辑）。
+        const preview = text.inputEl.parentElement?.createDiv({ cls: "hp-diary-format-preview" });
+        const paint = (value: string): void => {
+          const format = value.trim();
+          preview?.setText(
+            format
+              ? `今日会生成：${formatIsoDate(toIsoDate(new Date()), format)}.md`
+              : "跟随 Obsidian 每日笔记设置"
+          );
+        };
+        paint(config.dateFormat);
         text
           .setValue(config.dateFormat)
           .setPlaceholder("YYYY-MM-DD")
-          .onChange((value) => ctx.update({ dateFormat: value.trim() }));
+          .onChange((value) => {
+            ctx.update({ dateFormat: value.trim() });
+            paint(value);
+          });
         text.inputEl.addClass("hp-setting-input-wide");
       });
     new Setting(container)

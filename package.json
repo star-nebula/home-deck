@@ -1,6 +1,6 @@
 {
   "name": "home-deck",
-  "version": "0.0.2",
+  "version": "0.0.3",
   "description": "A fast, customizable homepage dashboard plugin for Obsidian featuring banners, recent notes, quick access, countdowns, pomodoro, daily quotes, habit tracking, task kanban, vault statistics, and optional integrations.",
   "main": "main.js",
   "scripts": {

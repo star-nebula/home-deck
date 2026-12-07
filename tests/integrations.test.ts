@@ -13,6 +13,7 @@ import { habitStreak } from "../src/widgets/habit";
 import { advanceSession, bumpHistory, formatClock, pauseSession, pomodoroWidget, remainingMs, resetSession, startSession, type PomodoroConfig } from "../src/widgets/pomodoro";
 import { VaultIndex } from "../src/services/vaultIndex";
 import { dateFromBasename, diaryWidget, scanDiaryBasename } from "../src/widgets/diary";
+import { escapeDateFormatLiterals, formatIsoDate, validateDailyBasename } from "../src/utils/vault";
 
 import { cmaIcon, normalizeHost, parseCoords, qweatherIcon, rankCmaCandidates, splitQuery, stripSuffix } from "../src/utils/weather";
 import { parseOpml, exportOpml } from "../src/utils/opml";
@@ -171,7 +172,11 @@ async function writeDigestFixture(): Promise<string> {
 
 /** 多维表格内置微信收件箱夹具：管理字段 + 状态选项，写在夹具根的 .obsidian/plugins/duowei-table-pro/data.json 指向的表。 */
 async function writeInboxFixture(root: string): Promise<void> {
+  // m1/m2 必须落在「今天」内，且不能用 hoursAgo 相对时间——跨午夜运行（00:00 后 1~3 小时）会把它们算到昨天。
+  const today = new Date();
+  today.setHours(9, 0, 0, 0);
   const stamp = (hoursAgo: number): string => new Date(Date.now() - hoursAgo * 3600000).toISOString();
+  const todayStamp = (hoursFrom9am: number): string => new Date(today.getTime() - hoursFrom9am * 3600000).toISOString();
   const typeOptions = [["文字", "o_text"], ["图片", "o_image"], ["语音", "o_voice"]].map(([name, id]) => ({ id, name, color: "var(--color-blue)" }));
   const statusOptions = [{ id: "o_pending", name: "待整理", color: "var(--color-orange)" }, { id: "o_done", name: "已整理", color: "var(--color-green)" }];
   const fields = [
@@ -184,8 +189,8 @@ async function writeInboxFixture(root: string): Promise<void> {
     { id: "f_status", name: "状态", type: "singleSelect", options: statusOptions }
   ];
   const records = [
-    { id: "m1", values: { f_title: "合同", f_content: "记得明天把合同发给王总", f_type: "o_text", f_received: stamp(1), f_status: "o_pending" } },
-    { id: "m2", values: { f_title: "开会", f_content: "", f_transcript: "今天下午三点开会", f_type: "o_voice", f_received: stamp(3), f_status: "o_pending" } },
+    { id: "m1", values: { f_title: "合同", f_content: "记得明天把合同发给王总", f_type: "o_text", f_received: todayStamp(2), f_status: "o_pending" } },
+    { id: "m2", values: { f_title: "开会", f_content: "", f_transcript: "今天下午三点开会", f_type: "o_voice", f_received: todayStamp(4), f_status: "o_pending" } },
     { id: "m3", values: { f_title: "图", f_content: "", f_type: "o_image", f_att: ["[[收件箱/微信收件箱附件/2026-09/abc-demo.png]]"], f_received: stamp(30), f_status: "o_done" } }
   ].map((record) => ({ ...record, revision: 0, createdAt: stamp(0), updatedAt: stamp(0) }));
   const doc = { schemaVersion: 1, id: "tbl_inbox", name: "微信收件箱", titleFieldId: "f_title", fields, records, views: [{ id: "v_k", name: "看板", type: "kanban", groupFieldId: "f_status", fieldOrder: [], hiddenFields: [], sorts: [], filters: [], filterConjunction: "and", colorRules: [], collapsedDetailGroups: [] }], meta: { createdAt: stamp(0), updatedAt: stamp(0), revision: 1 } };
@@ -907,8 +912,49 @@ function testDiaryFilenameRecognition(): void {
   check("diary non-string dateFormat normalizes to empty", diaryWidget.normalizeConfig!({ dateFormat: 42 }).dateFormat === "");
 }
 
+/** 固定日期跑通「转义 → 生成文件名 → 校验」整条链（无 window.moment，走 fallback）。 */
+function testDiaryDateFormatEscaping(): void {
+  const ISO = "2026-12-07";
+  const cases: Array<[string, string]> = [
+    ["daily-YYYY-MM-DD", "daily-2026-12-07"],
+    ["YYYY-MM-DD", "2026-12-07"],
+    ["YYYY_MM_DD", "2026_12_07"],
+    ["[daily]-YYYY-MM-DD", "daily-2026-12-07"],
+    ["D-YYYY.MM.DD", "D-2026.12.07"]
+  ];
+  for (const [format, expected] of cases) {
+    const actual = formatIsoDate(ISO, format);
+    check(`diary dateFormat generates: ${format} → ${expected}`, actual === expected, actual);
+  }
+  check(
+    "diary dateFormat: daily- and [daily]- produce the same basename",
+    formatIsoDate(ISO, "daily-YYYY-MM-DD") === formatIsoDate(ISO, "[daily]-YYYY-MM-DD")
+  );
+  check(
+    "diary dateFormat escape makes daily- a literal (was moment token soup before)",
+    escapeDateFormatLiterals("daily-YYYY-MM-DD") === "[daily][-]YYYY[-]MM[-]DD" &&
+      escapeDateFormatLiterals("[daily]-YYYY-MM-DD") === "[daily][-]YYYY[-]MM[-]DD" &&
+      escapeDateFormatLiterals("YYYY年M月D日") === "YYYY[年]M[月][D][日]",
+    escapeDateFormatLiterals("daily-YYYY-MM-DD") + " | " + escapeDateFormatLiterals("[daily]-YYYY-MM-DD")
+  );
+  check("diary dateFormat empty format stays empty", formatIsoDate(ISO, "") === "" && escapeDateFormatLiterals("") === "");
+
+  check("validateDailyBasename rejects YYYY/MM/DD (path separator)", validateDailyBasename("2026/12/07") !== null, validateDailyBasename("2026/12/07"));
+  check(
+    "validateDailyBasename rejects empty, dots, illegal chars and reserved stems",
+    validateDailyBasename("") !== null &&
+      validateDailyBasename("2026..12") !== null &&
+      validateDailyBasename('a*b?c"d<e|f') !== null &&
+      validateDailyBasename("CON") !== null &&
+      validateDailyBasename("com1.md") !== null,
+    [validateDailyBasename(""), validateDailyBasename("2026..12"), validateDailyBasename('a*b?c"d<e|f'), validateDailyBasename("CON")]
+  );
+  check("validateDailyBasename accepts normal names", validateDailyBasename("daily-2026-12-07") === null && validateDailyBasename("日记 2026_12_07") === null);
+}
+
 testRegistry();
 testDiaryFilenameRecognition();
+testDiaryDateFormatEscaping();
 await testSharedVaultStats();
 await testPerformanceGuards();
 testVaultStatsScaleBudget();

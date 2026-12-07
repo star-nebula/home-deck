@@ -87,12 +87,109 @@ function getMoment(): ObsidianMoment | undefined {
   return (window as unknown as { moment?: ObsidianMoment }).moment;
 }
 
-/** 用 moment 把 ISO 日期渲染成目标格式；无 moment（测试环境）时支持常用数字占位符。 */
-function formatIsoDate(isoDate: string, format: string): string {
+/**
+ * moment 输出 token 白名单（家族内按最长优先尝试）：YYYY YY MMMM MMM MM M DD dddd ddd dd d。
+ * 取舍（必须在注释里写明）：
+ * - `D`（不带前导零的日）**不纳入**：验收要求 `D-YYYY.MM.DD` 生成 `D-2026.12.07`（`D-` 是字面量前缀），
+ *   而单独一段字母 `D` 与「年月日」格式里的 `D` 在词法上无法区分，只能二选一；统一按字面量处理，
+ *   需要日期数值请用 `DD`。
+ * - `YYYYY`（5 位年）只用于文件名识别（diary.ts 的 FORMAT_TOKENS），不是 moment 的输出 token，不纳入。
+ * - 冷门 moment token（`Do`、`wo` 等序数词）会按字面量输出；对文件名场景可接受。
+ * 白名单外的字符（含 `-` `.` `_` 中文）包进 moment 的 `[...]` 字面量；`[` → `[[]`、`]` → `[]]`；
+ * 已有成对的 `[...]` 段原样保留，段内的 `[` 通过「闭合段 + `[[]` + 重开段」转义。
+ * 额外规则（词法层无法回避）：连续的 ASCII 字母作为一段整体判断——只有当整段能被白名单 token
+ * 完全切分（最长优先、带回溯）时才按 token 输出，否则整段转成字面量。否则 `daily-` 里的 `d`、
+ * `May` 里的 `M` 会被当成 token，`daily-YYYY-MM-DD` 就修不好了。
+ */
+const MOMENT_FORMAT_TOKENS = ["YYYY", "dddd", "MMMM", "ddd", "MMM", "YY", "MM", "DD", "dd", "M", "d"];
+
+/** 判断一段连续字母能否被白名单 token 完全切分（最长优先）。 */
+function segmentFormatRun(run: string): boolean {
+  if (!run) return true;
+  for (const token of MOMENT_FORMAT_TOKENS) {
+    if (run.startsWith(token) && segmentFormatRun(run.slice(token.length))) return true;
+  }
+  return false;
+}
+
+/** 把用户填的 moment 格式串里非 token 字符统一转成 [...] 字面量；已有 [...] 段原样保留。 */
+export function escapeDateFormatLiterals(format: string): string {
+  let out = "";
+  let index = 0;
+  while (index < format.length) {
+    if (format[index] === "[") {
+      const end = format.indexOf("]", index + 1);
+      if (end !== -1) {
+        const parts = format.slice(index + 1, end).split("[");
+        out += `[${parts[0]}]`;
+        for (let i = 1; i < parts.length; i++) out += `[[][${parts[i]}]`;
+        index = end + 1;
+        continue;
+      }
+    }
+    const run = /^[A-Za-z]+/.exec(format.slice(index))?.[0];
+    if (run) {
+      out += segmentFormatRun(run) ? run : `[${run}]`;
+      index += run.length;
+      continue;
+    }
+    out += `[${format[index]}]`;
+    index += 1;
+  }
+  return out;
+}
+
+const WINDOWS_RESERVED_STEMS = new Set([
+  "CON", "PRN", "AUX", "NUL",
+  ...Array.from({ length: 9 }, (_, i) => [`COM${i + 1}`, `LPT${i + 1}`]).flat()
+]);
+
+/** 校验生成的日记文件名（不含扩展名）：不合法返回人话原因，合法返回 null。 */
+export function validateDailyBasename(basename: string): string | null {
+  if (!basename.trim()) return "文件名为空";
+  if (basename.includes("/")) return "含路径分隔符 /";
+  if (/[\\:*?"<>|]/.test(basename)) return "含非法字符（\\ : * ? \" < > |）";
+  if (basename.includes("..")) return "含连续点号 ..";
+  if (WINDOWS_RESERVED_STEMS.has(basename.toUpperCase().split(".")[0])) return "是 Windows 保留设备名";
+  return null;
+}
+
+/** 无 moment 时按白名单数字占位符渲染转义后的格式串；[...] 字面量段剥掉方括号后原样保留。 */
+function renderEscapedTokens(escaped: string, parts: Record<string, string>): string {
+  const tokens = ["YYYY", "YY", "MM", "DD", "M"];
+  let out = "";
+  let index = 0;
+  while (index < escaped.length) {
+    if (escaped[index] === "[") {
+      const end = escaped.indexOf("]", index + 1);
+      if (end === -1) {
+        out += escaped.slice(index + 1);
+        break;
+      }
+      out += escaped.slice(index + 1, end);
+      index = end + 1;
+      continue;
+    }
+    const token = tokens.find((entry) => escaped.startsWith(entry, index));
+    if (token) {
+      out += parts[token] ?? token;
+      index += token.length;
+      continue;
+    }
+    out += escaped[index];
+    index += 1;
+  }
+  return out;
+}
+
+/** 用 moment 把 ISO 日期渲染成目标格式（先做字面量转义，白名单 token 才参与格式化）；
+ *  无 moment（测试环境）时走简化 fallback。导出供设置预览与写入共用同一套逻辑。 */
+export function formatIsoDate(isoDate: string, format: string): string {
+  const escaped = escapeDateFormatLiterals(format);
   const moment = getMoment();
   if (moment) {
     const parsed = moment(isoDate, "YYYY-MM-DD", true);
-    if (parsed.isValid()) return parsed.format(format);
+    if (parsed.isValid()) return parsed.format(escaped);
   }
   const match = isoDate.match(/^(\d{4})-(\d{2})-(\d{2})$/);
   if (!match) return isoDate;
@@ -102,10 +199,9 @@ function formatIsoDate(isoDate: string, format: string): string {
     YY: year.slice(2),
     MM: month,
     M: String(Number(month)),
-    DD: day,
-    D: String(Number(day))
+    DD: day
   };
-  return format.replace(/YYYY|YY|MM|M|DD|D/g, (token) => parts[token] ?? token);
+  return renderEscapedTokens(escaped, parts);
 }
 
 /** 某天日记的“应有”文件名（不含扩展名），跟随核心 Daily Notes 插件的日期格式。 */
@@ -148,6 +244,11 @@ export async function getOrCreateDailyNote(app: App, isoDate: string, options: D
   const folder = (options.folder ?? settings.folder).trim().replace(/\/+$/g, "");
   const format = (options.format ?? "").trim() || settings.format;
   const basename = formatIsoDate(isoDate, format);
+  const invalid = validateDailyBasename(basename);
+  if (invalid) {
+    // 不合法就不建文件：路径可能是非法的（如含 /），让上层用 Notice 把原因亮出来。
+    throw new Error(`生成的日记文件名 "${basename}" 不合法：${invalid}`);
+  }
   const path = normalizePath(folder ? `${folder}/${basename}.md` : `${basename}.md`);
   const direct = app.vault.getAbstractFileByPath(path);
   if (direct instanceof TFile) return direct;
