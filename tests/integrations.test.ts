@@ -952,9 +952,31 @@ function testDiaryDateFormatEscaping(): void {
   check("validateDailyBasename accepts normal names", validateDailyBasename("daily-2026-12-07") === null && validateDailyBasename("日记 2026_12_07") === null);
 }
 
+/** 0.0.6 往返判据：formatIsoDate 生成 → scanDiaryBasename 认回 → 日期相等。 */
+function testDiaryFormatRoundTrip(): void {
+  const dates = ["2026-12-08", "2026-01-05"];
+  const formats = ["YYYY年M月D日", "daily-YYYY-MM-DD", "YYYY_MM_DD", "YYYY.MM.DD", "YYYYMMDD"];
+  const table: string[] = [];
+  for (const iso of dates) {
+    for (const format of formats) {
+      const basename = formatIsoDate(iso, format);
+      const scanned = scanDiaryBasename(basename, format);
+      const ok = scanned.date === iso;
+      table.push(`${format} → ${basename} → ${scanned.date ?? "(null)"} ${ok ? "OK" : "MISMATCH"}`);
+      check(`diary round-trip ${format} @ ${iso}: ${basename} → ${iso}`, ok, scanned);
+    }
+  }
+  console.log("ROUND-TRIP TABLE\n" + table.join("\n"));
+  // 0.0.6 新行为：单独的 D 是「不带前导零的日」token，不再是字面量。
+  check("diary D token renders day without leading zero", formatIsoDate("2026-12-08", "D-YYYY.MM.DD") === "8-2026.12.08", formatIsoDate("2026-12-08", "D-YYYY.MM.DD"));
+  // 要字面 D 需显式包 [...]
+  check("diary literal D via bracket escape", formatIsoDate("2026-12-08", "[D]-YYYY.MM.DD") === "D-2026.12.08", formatIsoDate("2026-12-08", "[D]-YYYY.MM.DD"));
+}
+
 testRegistry();
 testDiaryFilenameRecognition();
 testDiaryDateFormatEscaping();
+testDiaryFormatRoundTrip();
 await testSharedVaultStats();
 await testPerformanceGuards();
 testVaultStatsScaleBudget();
