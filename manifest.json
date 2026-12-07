@@ -1,7 +1,7 @@
 {
 	"id": "home-deck",
+	"version": "0.0.4",
 	"name": "Home Deck",
-	"version": "0.0.3",
 	"minAppVersion": "1.7.2",
 	"description": "A fast, customizable homepage dashboard for Obsidian with banners, recent notes, quick access, countdowns, pomodoro, quotes, habits, kanban, vault statistics, and optional integrations.",
 	"author": "star-nebula",

@@ -1,4 +1,4 @@
-import { Notice, Plugin, TAbstractFile, TFile, WorkspaceLeaf } from "obsidian";
+import { Notice, normalizePath, Plugin, TAbstractFile, TFile, WorkspaceLeaf } from "obsidian";
 import { createApi, type HomeDeckApi } from "./api";
 import { createDefaultPage } from "./core/defaults";
 import { LEGACY_ID, LEGACY_VIEW_TYPE, READY_EVENT, UPSTREAM_ID, VIEW_TYPE_HOME } from "./core/identity";
@@ -46,14 +46,22 @@ export default class HomeDeckPlugin extends Plugin implements HomeDeckHost {
       this.manifest,
       {
         loadData: () => this.loadData(),
-        saveData: (data: unknown) => this.saveData(data)
+        saveData: (data: unknown) => this.saveData(data),
+        exists: () => this.app.vault.adapter.exists(normalizePath(`${this.repo.pluginDir}/data.json`))
       },
       {
         createDefaultPage: (name) => createDefaultPage(this.registry, name),
         defaultSize: (kind) => this.registry.get(kind)?.defaultSize
+      },
+      {
+        exists: (path) => this.app.vault.adapter.exists(path),
+        read: (path) => this.app.vault.adapter.read(path),
+        write: (path, content) => this.app.vault.adapter.write(path, content),
+        rename: (from, to) => this.app.vault.adapter.rename(from, to)
       }
     );
-    await this.repo.load();
+    const loadResult = await this.repo.load();
+    if (loadResult.notice) new Notice(loadResult.notice);
     this.layout = new LayoutStore(this.repo, this.registry);
     this.vaultIndex = new VaultIndex(() => this.app);
     this.services = { vault: this.vaultIndex, mtime: new MtimeCache(() => this.app) };

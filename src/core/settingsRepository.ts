@@ -2,16 +2,23 @@ import { normalizePath, type App, type PluginManifest } from "obsidian";
 import { DATA_SCHEMA_VERSION, LEGACY_IDS } from "./identity";
 import { DEFAULT_SETTINGS, migrateRawSettings, type SettingsDeps } from "./migrations";
 import type { HomeDeckSettings } from "./types";
+import { backupAndAtomicWrite, backupExistingFile, type SafeWriteAdapter } from "./safeWrite";
 
 export interface PluginStorage {
   loadData(): Promise<unknown>;
   saveData(data: unknown): Promise<void>;
+  /** data.json 是否已存在于磁盘；不提供时视为「不存在」以兼容旧调用方。 */
+  exists?: () => Promise<boolean>;
 }
 
 export interface LegacyImportResult {
   imported: boolean;
   source?: string;
   reason?: string;
+  /** 文件存在但读不出页面：内存用默认页渲染，磁盘原样保留。 */
+  protectedExistingFile?: boolean;
+  /** 保护模式时给用户的中文提示文案（由 UI 层弹 Notice）。 */
+  notice?: string;
 }
 
 interface LegacyPayload {
@@ -27,28 +34,31 @@ function hasUsableData(raw: unknown): boolean {
   if (!isRecord(raw)) return Array.isArray(raw) && raw.length > 0;
   return (
     (Array.isArray(raw.pages) && raw.pages.length > 0) ||
-    (Array.isArray(raw.widgets) && raw.widgets.length > 0) ||
-    typeof raw.version === "number"
+    (Array.isArray(raw.widgets) && raw.widgets.length > 0)
   );
 }
 
 /**
- * 设置的唯一持久化入口：加载、迁移、防抖保存、订阅。
- *
- * 迁移只读旧插件目录，绝不覆盖；新数据写入本插件目录的 data.json。
+ * 文件存在但读不出可用页面时的中文提示；UI 层据此弹 Notice。
+ * 仓库层只返回数据，不 import Obsidian 的 UI 类。
  */
+export const PROTECTION_NOTICE =
+  "Home Deck：data.json 已存在但读不出可用页面，本次启动用默认页渲染，未覆盖你的原有文件。原文件已备份到同目录 data.bak.json，修复后可直接用备份恢复。";
+
 export class SettingsRepository {
   private current: HomeDeckSettings;
   private readonly listeners = new Set<(settings: HomeDeckSettings) => void>();
   private saveTimer: number | null = null;
   private pendingSave: Promise<void> | null = null;
   private resolveSave: (() => void) | null = null;
+  private forbidden = false;
 
   constructor(
     private readonly app: App,
     private readonly manifest: PluginManifest,
     private readonly storage: PluginStorage,
-    private readonly deps: SettingsDeps
+    private readonly deps: SettingsDeps,
+    private readonly persist?: SafeWriteAdapter
   ) {
     this.current = this.defaults();
   }
@@ -57,15 +67,27 @@ export class SettingsRepository {
     return this.current;
   }
 
+  /** 本会话禁止把内存设置写回 data.json（保护模式时为 true）。 */
+  get overwriteForbidden(): boolean {
+    return this.forbidden;
+  }
+
   get pluginDir(): string {
     return normalizePath(this.manifest.dir ?? `${this.app.vault.configDir}/plugins/${this.manifest.id}`);
   }
 
   async load(): Promise<LegacyImportResult> {
-    const raw = await this.storage.loadData();
+    let raw: unknown = null;
+    try {
+      raw = await this.storage.loadData();
+    } catch (error) {
+      console.error("Home Deck: failed to read data.json", error);
+      raw = null;
+    }
     if (hasUsableData(raw)) {
       const result = migrateRawSettings(await this.withLegacyLoaderSettings(raw), this.deps);
       this.current = result.settings;
+      this.forbidden = false;
       if (result.migrated) {
         try {
           await this.saveNow();
@@ -76,12 +98,43 @@ export class SettingsRepository {
       return { imported: false };
     }
 
+    const fileExists = this.storage.exists ? await this.storage.exists() : false;
+    if (fileExists) {
+      return this.protectExistingFile();
+    }
+
     const legacy = await this.readLegacy();
     if (!legacy) {
       this.current = this.defaults();
+      this.forbidden = false;
       return { imported: false, reason: "no-legacy-data" };
     }
     return this.importLegacyPayload(legacy);
+  }
+
+  /**
+   * 保护模式：文件存在但读不出页面 → 只备份原字节，不写回磁盘。
+   * 内存里仍可用默认页渲染，本会话禁止覆盖。
+   */
+  private async protectExistingFile(): Promise<LegacyImportResult> {
+    try {
+      if (this.persist) {
+        await backupExistingFile(this.persist, normalizePath(`${this.pluginDir}/data.json`), normalizePath(`${this.pluginDir}/data.bak.json`));
+      } else {
+        console.warn("Home Deck: data.json exists but is unusable; no persist adapter to back it up");
+      }
+    } catch (error) {
+      console.error("Home Deck: failed to back up existing data.json", error);
+    }
+    this.current = this.defaults();
+    this.forbidden = true;
+    for (const listener of [...this.listeners]) listener(this.current);
+    return {
+      imported: false,
+      protectedExistingFile: true,
+      notice: PROTECTION_NOTICE,
+      reason: "existing-data-unusable"
+    };
   }
 
   /** 设置页“从旧版导入”按钮：重新读取并替换当前设置。 */
@@ -128,6 +181,21 @@ export class SettingsRepository {
   }
 
   async saveNow(): Promise<void> {
+    if (this.forbidden) {
+      console.warn("Home Deck: overwrite forbidden, data.json on disk keeps its original bytes");
+      return;
+    }
+    if (this.persist) {
+      const dir = this.pluginDir;
+      await backupAndAtomicWrite(
+        this.persist,
+        normalizePath(`${dir}/data.json`),
+        JSON.stringify(this.current, null, 2),
+        normalizePath(`${dir}/data.bak.json`),
+        normalizePath(`${dir}/data.json.tmp`)
+      );
+      return;
+    }
     await this.storage.saveData(this.current);
   }
 
@@ -193,6 +261,7 @@ export class SettingsRepository {
       return { imported: false, reason: "backup-failed" };
     }
     this.current = migrateRawSettings(legacy.raw, this.deps, legacy.source).settings;
+    this.forbidden = false;
     try {
       await this.saveNow();
     } catch (error) {
