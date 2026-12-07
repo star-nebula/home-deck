@@ -91,5 +91,5 @@ if (isDirectRun) {
   const output = applyVersionBump(targetVersion, readFileSync("manifest.json", "utf8"), rawVersions);
   writeFileSync("manifest.json", output.manifest);
   writeFileSync("versions.json", output.versions);
-  console.log(`version-bump: manifest.version=${targetVersion}, versions[${targetVersion}] written`);
+  process.stdout.write(`version-bump: manifest.version=${targetVersion}, versions[${targetVersion}] written\n`);
 }
