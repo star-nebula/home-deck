@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.0.2 — 2026-12-07
+
+### Added
+
+- Diary widget recognizes dates anywhere in the file name: `YYYY-MM-DD`, `YYYY_MM_DD`, `YYYY.MM.DD`, `YYYYMMDD` and `YYYY年M月D日`, with prefixes (`daily-`, `日记-`) and suffixes (`-周一`) allowed; impossible dates such as `2026-02-30` are skipped.
+- New diary setting "新建日记文件名格式" (moment format, empty follows the core Daily Notes plugin); "写今日日记" now uses the diary widget's own file name format and folder.
+- Diary settings explain the recognition rules; the subtitle reports recognized entries and skipped invalid dates.
+
 ## 0.0.1 — 2026-10-30
 
 Baseline snapshot of the **Home Deck** refactor (`home-deck`), an independent fork of Home Pages. This is the first internal baseline; APIs and layouts may still change before a stable release.
