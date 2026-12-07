@@ -920,7 +920,9 @@ function testDiaryDateFormatEscaping(): void {
     ["YYYY-MM-DD", "2026-12-07"],
     ["YYYY_MM_DD", "2026_12_07"],
     ["[daily]-YYYY-MM-DD", "daily-2026-12-07"],
-    ["D-YYYY.MM.DD", "D-2026.12.07"]
+    // 0.0.6 起 D 是「不带前导零的日」token（原为字面量）；要字面 D 写 [D]-。
+    ["D-YYYY.MM.DD", "7-2026.12.07"],
+    ["[D]-YYYY.MM.DD", "D-2026.12.07"]
   ];
   for (const [format, expected] of cases) {
     const actual = formatIsoDate(ISO, format);
@@ -934,8 +936,9 @@ function testDiaryDateFormatEscaping(): void {
     "diary dateFormat escape makes daily- a literal (was moment token soup before)",
     escapeDateFormatLiterals("daily-YYYY-MM-DD") === "[daily][-]YYYY[-]MM[-]DD" &&
       escapeDateFormatLiterals("[daily]-YYYY-MM-DD") === "[daily][-]YYYY[-]MM[-]DD" &&
-      escapeDateFormatLiterals("YYYY年M月D日") === "YYYY[年]M[月][D][日]",
-    escapeDateFormatLiterals("daily-YYYY-MM-DD") + " | " + escapeDateFormatLiterals("[daily]-YYYY-MM-DD")
+      // 0.0.6 起 D 纳入 token 白名单：单独的 D 不再包字面量（原为 [D]）。
+      escapeDateFormatLiterals("YYYY年M月D日") === "YYYY[年]M[月]D[日]",
+    escapeDateFormatLiterals("daily-YYYY-MM-DD") + " | " + escapeDateFormatLiterals("YYYY年M月D日")
   );
   check("diary dateFormat empty format stays empty", formatIsoDate(ISO, "") === "" && escapeDateFormatLiterals("") === "");
 

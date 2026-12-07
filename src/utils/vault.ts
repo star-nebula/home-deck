@@ -88,11 +88,12 @@ function getMoment(): ObsidianMoment | undefined {
 }
 
 /**
- * moment 输出 token 白名单（家族内按最长优先尝试）：YYYY YY MMMM MMM MM M DD dddd ddd dd d。
+ * moment 输出 token 白名单（家族内按最长优先尝试）：YYYY YY MMMM MMM MM M DD D dddd ddd dd d。
  * 取舍（必须在注释里写明）：
- * - `D`（不带前导零的日）**不纳入**：验收要求 `D-YYYY.MM.DD` 生成 `D-2026.12.07`（`D-` 是字面量前缀），
- *   而单独一段字母 `D` 与「年月日」格式里的 `D` 在词法上无法区分，只能二选一；统一按字面量处理，
- *   需要日期数值请用 `DD`。
+ * - `D`（不带前导零的日）**纳入**：设置项写明是 moment 格式，标准 token 必须生效，
+ *   否则 `YYYY年M月D日` 会生成 `2026年12月D日.md` 这种连内置识别都认不回的文件名。
+ *   代价：以前把单独的 `D` 当字面量的写法（如 `D-YYYY.MM.DD`）升级后会变成
+ *   `8-2026.12.08`（日号）；需要字面 `D` 请显式写 `[D]-YYYY.MM.DD`。
  * - `YYYYY`（5 位年）只用于文件名识别（diary.ts 的 FORMAT_TOKENS），不是 moment 的输出 token，不纳入。
  * - 冷门 moment token（`Do`、`wo` 等序数词）会按字面量输出；对文件名场景可接受。
  * 白名单外的字符（含 `-` `.` `_` 中文）包进 moment 的 `[...]` 字面量；`[` → `[[]`、`]` → `[]]`；
@@ -101,7 +102,7 @@ function getMoment(): ObsidianMoment | undefined {
  * 完全切分（最长优先、带回溯）时才按 token 输出，否则整段转成字面量。否则 `daily-` 里的 `d`、
  * `May` 里的 `M` 会被当成 token，`daily-YYYY-MM-DD` 就修不好了。
  */
-const MOMENT_FORMAT_TOKENS = ["YYYY", "dddd", "MMMM", "ddd", "MMM", "YY", "MM", "DD", "dd", "M", "d"];
+const MOMENT_FORMAT_TOKENS = ["YYYY", "dddd", "MMMM", "ddd", "MMM", "YY", "MM", "DD", "D", "dd", "M", "d"];
 
 /** 判断一段连续字母能否被白名单 token 完全切分（最长优先）。 */
 function segmentFormatRun(run: string): boolean {
@@ -156,7 +157,7 @@ export function validateDailyBasename(basename: string): string | null {
 
 /** 无 moment 时按白名单数字占位符渲染转义后的格式串；[...] 字面量段剥掉方括号后原样保留。 */
 function renderEscapedTokens(escaped: string, parts: Record<string, string>): string {
-  const tokens = ["YYYY", "YY", "MM", "DD", "M"];
+  const tokens = ["YYYY", "YY", "MM", "DD", "D", "M"];
   let out = "";
   let index = 0;
   while (index < escaped.length) {
@@ -199,7 +200,8 @@ export function formatIsoDate(isoDate: string, format: string): string {
     YY: year.slice(2),
     MM: month,
     M: String(Number(month)),
-    DD: day
+    DD: day,
+    D: String(Number(day))
   };
   return renderEscapedTokens(escaped, parts);
 }

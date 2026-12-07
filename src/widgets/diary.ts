@@ -371,7 +371,7 @@ export const diaryWidget: WidgetDefinition<DiaryConfig> = {
     addNumberSetting(container, { name: "最多显示条数", value: config.limit, min: 5, max: 500, onChange: (value) => ctx.update({ limit: value }) });
     new Setting(container)
       .setName("新建日记文件名格式")
-      .setDesc("moment 格式，例如 YYYY-MM-DD；白名单外字符（daily-、D-、. 等）按字面量输出，也可用 [daily] 包字面量；留空跟随核心「每日笔记」插件。")
+      .setDesc("moment 格式，例如 YYYY-MM-DD；白名单外字符（daily-、. 等）按字面量输出，也可用 [daily] 包字面量；要字面单个大写 D（如前缀 D-）写 [D]-，否则 D 按日号输出；留空跟随核心「每日笔记」插件。")
       .addText((text) => {
         // 实时预览与「写今日日记」共用 vault.ts 的 formatIsoDate（同一套转义逻辑）。
         const preview = text.inputEl.parentElement?.createDiv({ cls: "hp-diary-format-preview" });
