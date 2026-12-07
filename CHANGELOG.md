@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- 修复 version-bump.mjs 在缺少 npm 环境变量时写入 "undefined" 版本键：现在取版本优先 `npm_package_version`，直接 `node version-bump.mjs` 跑时兜底读 package.json 的 version；两者都拿不到、为空串、为字面量 "undefined"，或 versions.json 已含 "undefined" 键时，一律打印错误并 exit 1，不写任何文件（污染键只拒绝、不自动删，删键由人拍板）。
+
 ## 0.0.6 — 2026-12-08
 
 ### Fixed
