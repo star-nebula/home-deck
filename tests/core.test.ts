@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { readFile, readdir, stat as statFile, writeFile, mkdir } from "node:fs/promises";
+import { readFileSync } from "node:fs";
 import path from "node:path";
 import { migrateRawSettings, sanitizeSettings, type SettingsDeps } from "../src/core/migrations";
 import { SettingsRepository, type PluginStorage, type SafeWriteAdapter } from "../src/core/settingsRepository";
@@ -7,6 +8,7 @@ import { isChangeRelevant } from "../src/core/changeScope";
 import { WidgetRegistry } from "../src/core/widgetRegistry";
 import { BUILTIN_WIDGETS } from "../src/widgets/builtins";
 import { evaluateWidgetScript, CustomWidgetLoader } from "../src/services/customWidgets";
+import { resolveTargetVersion, applyVersionBump } from "../version-bump.mjs";
 import type { HomeDeckSettings, VaultChange } from "../src/core/types";
 
 const KINDS = [
@@ -472,6 +474,64 @@ async function testGuardSaveOverwritesExistingTarget(): Promise<void> {
   console.log("PASS guard: save overwrites existing target directly with no tmp residue");
 }
 
+/** 组：version-bump 取值/校验（resolveTargetVersion 纯函数 + applyVersionBump 落盘内容）。 */
+function testVersionBumpLogic(): void {
+  const TAB = "\t";
+  const manifestRaw = JSON.stringify({ id: "home-deck", name: "Home Deck", version: "0.0.1", minAppVersion: "1.7.2" }, null, TAB);
+  const versionsRaw = JSON.stringify({ "0.0.1": "1.7.2" }, null, TAB);
+
+  // 失败1：env 与 package.json 都拿不到版本。
+  const noVersion = resolveTargetVersion({ envVersion: undefined, packageVersion: undefined, versions: {} });
+  assert.equal(noVersion.failure, "no-version", "missing env and package version must fail");
+  assert.equal(noVersion.targetVersion, undefined);
+
+  // 失败2：版本为空串。
+  const empty = resolveTargetVersion({ envVersion: "", packageVersion: undefined, versions: {} });
+  assert.equal(empty.failure, "empty-version", "empty-string version must fail");
+
+  // 失败3：版本是字面量 "undefined"。
+  const undef = resolveTargetVersion({ envVersion: "undefined", packageVersion: undefined, versions: {} });
+  assert.equal(undef.failure, "undefined-version", 'literal "undefined" version must fail');
+
+  // 失败4：versions.json 已含 "undefined" 键（只拒绝，不删）。
+  const polluted = resolveTargetVersion({ envVersion: "0.0.6", packageVersion: "0.0.6", versions: { undefined: "1.7.2" } });
+  assert.equal(polluted.failure, "polluted-versions", 'existing "undefined" key in versions.json must be refused');
+
+  // 正常：env 优先；package.json 兜底。
+  const viaEnv = resolveTargetVersion({ envVersion: "0.0.6", packageVersion: "0.0.5", versions: {} });
+  assert.equal(viaEnv.targetVersion, "0.0.6", "env version wins over package.json");
+  const viaPackage = resolveTargetVersion({ envVersion: undefined, packageVersion: "0.0.6", versions: {} });
+  assert.equal(viaPackage.targetVersion, "0.0.6", "package.json version is the fallback");
+
+  // 正常落盘：manifest.version 与 versions[版本] 正确、其余键不动、tab 缩进。
+  const out = applyVersionBump("0.0.6", manifestRaw, versionsRaw);
+  const manifest = JSON.parse(out.manifest) as Record<string, unknown>;
+  const versions = JSON.parse(out.versions) as Record<string, string>;
+  assert.equal(manifest.version, "0.0.6", "manifest.version must be the target version");
+  assert.equal(manifest.id, "home-deck", "other manifest keys must be untouched");
+  assert.equal(manifest.minAppVersion, "1.7.2", "minAppVersion must be untouched");
+  assert.equal(versions["0.0.6"], "1.7.2", "versions[target] must be minAppVersion");
+  assert.equal(versions["0.0.1"], "1.7.2", "existing versions keys must be untouched");
+  assert.equal(Object.hasOwn(versions, "undefined"), false, "no undefined key may appear");
+  assert.ok(out.manifest.includes("\t\"version\""), "manifest must keep tab indentation");
+  assert.ok(out.versions.includes("\t\"0.0.6\""), "versions must keep tab indentation");
+
+  // 真实文件一致性：对当前仓的 manifest.json / versions.json 跑 applyVersionBump，输出只差版本行。
+  const realManifest = readFileSync("manifest.json", "utf8");
+  const realVersions = readFileSync("versions.json", "utf8");
+  const realParsed = JSON.parse(realVersions) as Record<string, string>;
+  assert.equal(Object.hasOwn(realParsed, "undefined"), false, 'repo versions.json must not contain "undefined" key');
+  const realOut = applyVersionBump("0.0.5", realManifest, realVersions);
+  assert.equal(realOut.manifest, realManifest, "repo manifest.json must round-trip unchanged at same version");
+  assert.equal(realOut.versions, realVersions, "repo versions.json must round-trip unchanged at same version");
+
+  // 污染数据真实复现：直接 node 跑（无 env）且 package.json 版本取不到时不写文件——这由主流程的 exit 1 保证，
+  // 纯函数层断言四条失败路径都不会产生输出。
+  const bad = resolveTargetVersion({ envVersion: undefined, packageVersion: "", versions: {} });
+  assert.equal(bad.failure, "no-version", "empty package version counts as missing");
+  console.log("PASS version-bump: resolve/apply logic covers four failure paths and normal path");
+}
+
 testMigration();
 testChangeScope();
 await testRepositoryMigration();
@@ -481,4 +541,5 @@ await testGuardRealShapeKeepsLayout();
 await testGuardVersionOnlyFileProtected();
 await testGuardUnusableFilesProtected();
 await testGuardSaveOverwritesExistingTarget();
+testVersionBumpLogic();
 console.log("ALL CORE TESTS PASSED");
