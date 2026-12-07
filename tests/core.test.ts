@@ -321,10 +321,15 @@ function guardHarness(files: Map<string, string>, options: GuardHarnessOptions =
       files.set(path, content);
     },
     rename: async (from, to) => {
+      // 对齐真实 Obsidian DataAdapter：目标已存在时 rename 直接拒绝。
+      if (files.has(to)) throw new Error("Destination file already exists!");
       const value = files.get(from);
       if (value === undefined) throw new Error(`missing ${from}`);
       files.delete(from);
       files.set(to, value);
+    },
+    remove: async (path) => {
+      files.delete(path);
     }
   };
   return { files, app: app as never, manifest: manifest as never, storage, persist };
@@ -427,6 +432,46 @@ async function testGuardUnusableFilesProtected(): Promise<void> {
   console.log("PASS guard: unusable existing files keep bytes, back up, and expose notice text");
 }
 
+/** 组4：目标已存在时保存必须真正落盘（0.0.4 的 tmp+rename 在真机 rename 被拒）。 */
+async function testGuardSaveOverwritesExistingTarget(): Promise<void> {
+  const files = new Map<string, string>();
+  const oldSettings = {
+    version: 3,
+    pages: [{ id: "page-a", name: "旧页", widgets: [{ id: "w-1", kind: "hero", w: 4, h: 3, config: {} }] }],
+    activePageId: "page-a"
+  };
+  files.set(GUARD_DATA_PATH, JSON.stringify(oldSettings, null, 2));
+  const h = guardHarness(files);
+  const repo = new SettingsRepository(h.app, h.manifest, h.storage, deps, h.persist);
+  await repo.load();
+  assert.equal(repo.settings.pages.length, 1);
+  // 改配置：改名 + 加一张卡。
+  repo.update((settings) => {
+    settings.pages[0].name = "新页";
+    settings.pages[0].widgets.push({ id: "w-2", kind: "quote", w: 4, h: 3, config: {} });
+  });
+  await repo.saveNow();
+
+  const after = files.get(GUARD_DATA_PATH)!;
+  const parsed = JSON.parse(after) as HomeDeckSettings;
+  assert.equal(parsed.pages[0].name, "新页", "save must actually overwrite the existing target file");
+  assert.deepEqual(parsed.pages[0].widgets.map((widget) => widget.id), ["w-1", "w-2"], "new widget must be persisted");
+  assert.equal(
+    files.get(GUARD_BAK_PATH),
+    JSON.stringify(oldSettings, null, 2),
+    "backup must hold the pre-save bytes"
+  );
+  assert.equal(files.has(GUARD_TMP_PATH), false, "no data.json.tmp may remain after save");
+  assert.equal(files.has(`${GUARD_BAK_PATH}.tmp`), false, "no data.bak.json.tmp may remain after save");
+
+  // bak 路径本身要走 tmp+rename：成功后 bak.tmp 不存在、bak 内容是旧字节（已断言），这里补一次显式清理用例。
+  await repo.saveNow();
+  assert.deepEqual(JSON.parse(files.get(GUARD_DATA_PATH)!) as unknown, parsed, "second save keeps content");
+  assert.equal(files.has(GUARD_TMP_PATH), false, "repeated save leaves no data.json.tmp");
+  assert.equal(files.has(`${GUARD_BAK_PATH}.tmp`), false, "repeated save leaves no data.bak.json.tmp");
+  console.log("PASS guard: save overwrites existing target directly with no tmp residue");
+}
+
 testMigration();
 testChangeScope();
 await testRepositoryMigration();
@@ -435,4 +480,5 @@ await testRealLoader();
 await testGuardRealShapeKeepsLayout();
 await testGuardVersionOnlyFileProtected();
 await testGuardUnusableFilesProtected();
+await testGuardSaveOverwritesExistingTarget();
 console.log("ALL CORE TESTS PASSED");
