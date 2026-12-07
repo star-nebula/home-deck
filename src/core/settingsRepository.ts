@@ -187,12 +187,13 @@ export class SettingsRepository {
     }
     if (this.persist) {
       const dir = this.pluginDir;
+      // 第 5 参现用作备份的 tmp 路径（bak 走 tmp+remove+rename）；data.json 直接整文件写入。
       await backupAndAtomicWrite(
         this.persist,
         normalizePath(`${dir}/data.json`),
         JSON.stringify(this.current, null, 2),
         normalizePath(`${dir}/data.bak.json`),
-        normalizePath(`${dir}/data.json.tmp`)
+        normalizePath(`${dir}/data.bak.json.tmp`)
       );
       return;
     }

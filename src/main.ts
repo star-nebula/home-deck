@@ -5,6 +5,7 @@ import { LEGACY_ID, LEGACY_VIEW_TYPE, READY_EVENT, UPSTREAM_ID, VIEW_TYPE_HOME }
 import { LayoutStore } from "./core/layoutStore";
 import type { HomeDeckHost, WidgetServices } from "./core/ports";
 import { SettingsRepository } from "./core/settingsRepository";
+import { cleanupStaleTmpFiles } from "./core/safeWrite";
 import type { HomeDeckSettings, HomePage, WidgetKind } from "./core/types";
 import { WidgetRegistry } from "./core/widgetRegistry";
 import { VaultIndex } from "./services/vaultIndex";
@@ -57,11 +58,17 @@ export default class HomeDeckPlugin extends Plugin implements HomeDeckHost {
         exists: (path) => this.app.vault.adapter.exists(path),
         read: (path) => this.app.vault.adapter.read(path),
         write: (path, content) => this.app.vault.adapter.write(path, content),
-        rename: (from, to) => this.app.vault.adapter.rename(from, to)
+        rename: (from, to) => this.app.vault.adapter.rename(from, to),
+        remove: (path) => this.app.vault.adapter.remove(path)
       }
     );
     const loadResult = await this.repo.load();
     if (loadResult.notice) new Notice(loadResult.notice);
+    // 清理 0.0.4 遗留的 tmp 残留（真机 rename 被拒时留下的）。
+    void cleanupStaleTmpFiles(this.app.vault.adapter, [
+      normalizePath(`${this.repo.pluginDir}/data.json.tmp`),
+      normalizePath(`${this.repo.pluginDir}/data.bak.json.tmp`)
+    ]);
     this.layout = new LayoutStore(this.repo, this.registry);
     this.vaultIndex = new VaultIndex(() => this.app);
     this.services = { vault: this.vaultIndex, mtime: new MtimeCache(() => this.app) };

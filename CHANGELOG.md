@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.0.5 — 2026-12-08
+
+### Fixed
+
+- 0.0.4 在 Windows 上 rename 覆盖已存在文件会失败（Obsidian DataAdapter 的 rename 在目标存在时报 "Destination file already exists!"），导致保存 data.json 失败并残留 tmp：现改为 data.json 直接整文件写入（不再走 tmp+rename）；data.bak.json 备份改走「写 tmp → 删旧 → rename」，失败自动回退为直接覆盖备份。启动时清理 0.0.4 遗留的 data.json.tmp / data.bak.json.tmp 残留。读写保护（读不出页面时不覆盖原文件）与 0.0.4 相同。
+
 ## 0.0.4 — 2026-12-08
 
 ### Fixed
